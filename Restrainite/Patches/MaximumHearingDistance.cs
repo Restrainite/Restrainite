@@ -1,6 +1,6 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using Awwdio;
-using Elements.Core;
 using FrooxEngine;
 using HarmonyLib;
 using ResoniteModLoader;
@@ -12,35 +12,18 @@ namespace Restrainite.Patches;
 [HarmonyPatch]
 internal static class MaximumHearingDistance
 {
-    private static readonly MethodInfo? NativeOutputMethod =
-        AccessTools.PropertyGetter(typeof(AudioOutput), "NativeOutput");
+    private static readonly MethodInfo? SphereAudioShapeUpdateMethod =
+        AccessTools.Method(typeof(SphereAudioShape), nameof(SphereAudioShape.Update),
+            [typeof(ChangesBatch), typeof(float), typeof(float), typeof(AudioRolloffCurve)]);
 
-    private static readonly MethodInfo? EffectsInletMethod =
-        AccessTools.PropertyGetter(typeof(AudioManager), "EffectsInlet");
-
-    private static readonly MethodInfo? UpdateExcludedListenersMethod =
-        AccessTools.Method(typeof(AudioOutput), "UpdateExcludedListeners");
+    private static readonly MethodInfo UpdateSphereAudioShapeMethod =
+        AccessTools.Method(typeof(MaximumHearingDistance), nameof(UpdateSphereAudioShape));
 
     internal static void Initialize()
     {
-        if (NativeOutputMethod == null)
+        if (SphereAudioShapeUpdateMethod == null)
         {
-            ResoniteMod.Error(RestrainiteMod.LogReportUrl + " Failed to find method AudioOutput.NativeOutput");
-            RestrainiteMod.SuccessfullyPatched = false;
-            return;
-        }
-
-        if (EffectsInletMethod == null)
-        {
-            ResoniteMod.Error(RestrainiteMod.LogReportUrl + " Failed to find method AudioManager.EffectsInlet");
-            RestrainiteMod.SuccessfullyPatched = false;
-            return;
-        }
-
-        if (UpdateExcludedListenersMethod == null)
-        {
-            ResoniteMod.Error(
-                RestrainiteMod.LogReportUrl + " Failed to find method AudioOutput.UpdateExcludedListeners");
+            ResoniteMod.Error(RestrainiteMod.LogReportUrl + " Failed to find method SphereAudioShape.Update");
             RestrainiteMod.SuccessfullyPatched = false;
             return;
         }
@@ -54,65 +37,57 @@ internal static class MaximumHearingDistance
         PreventHearing.MarkAudioOutputsDirty(restriction);
     }
 
-
-    [HarmonyPrefix]
+    [HarmonyTranspiler]
     [HarmonyPatch(typeof(AudioOutput), "UpdateNativeOutput")]
-    private static bool AudioOutput_UpdateNativeOutput_Prefix(
-        AudioOutput __instance,
-        ChangesBatch batch,
-        bool updateExcludedListeners,
-        ref bool ____updateRegistered,
-        ref IAudioShape ____audioShape,
-        ref bool ____excludedListenersChanged)
+    private static IEnumerable<CodeInstruction> AudioOutput_UpdateNativeOutput_Transpiler(
+        IEnumerable<CodeInstruction> instructions)
     {
-        if (!Restrictions.MaximumHearingDistance.IsRestricted) return true;
-        if (NativeOutputMethod == null || EffectsInletMethod == null || __instance.IsRemoved) return true;
-        if (NativeOutputMethod.Invoke(__instance, []) is not Awwdio.AudioOutput nativeOutput)
-            return true;
-        if (IsAlwaysHearingSelectedUsers(__instance)) return true;
-
-        var restrictedDistance = Restrictions.MaximumHearingDistance.LowestFloat.Value;
-        if (float.IsNaN(restrictedDistance)) return true;
-
-        if (__instance.Global.Value ?? MathX.Approximately(__instance.SpatialBlend.Value, 0.0f)) return true;
-
-        ____updateRegistered = false;
-
-        __instance.GetActualDistances(out var minDistance,
-            out var maxDistance,
-            out var spatializationStartDistance,
-            out var spatializationTransitionRange);
-
-        if (restrictedDistance < maxDistance)
+        var replaced = 0;
+        foreach (var instruction in instructions)
         {
-            maxDistance = restrictedDistance;
-            if (minDistance > maxDistance) minDistance = maxDistance * 0.99f;
+            if (SphereAudioShapeUpdateMethod != null && instruction.Calls(SphereAudioShapeUpdateMethod))
+            {
+                yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction)
+                    .MoveBlocksFrom(instruction);
+                yield return new CodeInstruction(OpCodes.Call, UpdateSphereAudioShapeMethod);
+                replaced++;
+                continue;
+            }
+
+            yield return instruction;
         }
 
-        if (____audioShape is not SphereAudioShape sphereAudioShape)
-            ____audioShape = sphereAudioShape = new SphereAudioShape(nativeOutput);
-        sphereAudioShape.Update(batch, minDistance, maxDistance,
-            __instance.RolloffMode.Value is AudioRolloffCurve.LogarithmicInfinite
-                or AudioRolloffCurve.LogarithmicClamped
-                ? AudioRolloffCurve.LogarithmicFadeOff
-                : __instance.RolloffMode.Value);
+        if (replaced == 1) yield break;
+        ResoniteMod.Error(RestrainiteMod.LogReportUrl +
+                          $" Expected one call to SphereAudioShape.Update in AudioOutput.UpdateNativeOutput, found {replaced}");
+        RestrainiteMod.SuccessfullyPatched = false;
+    }
 
-        nativeOutput.Update(batch, __instance.Slot.GlobalRigidTransform, __instance.ActualVolume,
-            __instance.Priority.Value, __instance.Spatialize,
-            MathX.Clamp01(__instance.SpatialBlend.Value),
-            spatializationStartDistance, spatializationTransitionRange,
-            MathX.Max(0.0f, MathX.FilterInvalid(__instance.Pitch.Value)),
-            MathX.Max(0.0f, MathX.FilterInvalid(__instance.DopplerLevel.Value)));
+    private static void UpdateSphereAudioShape(
+        SphereAudioShape shape,
+        ChangesBatch batch,
+        float minDistance,
+        float maxDistance,
+        AudioRolloffCurve curve,
+        AudioOutput audioOutput)
+    {
+        if (Restrictions.MaximumHearingDistance.IsRestricted && !IsAlwaysHearingSelectedUsers(audioOutput))
+        {
+            var restrictedDistance = Restrictions.MaximumHearingDistance.LowestFloat.Value;
+            if (!float.IsNaN(restrictedDistance))
+            {
+                if (restrictedDistance < maxDistance)
+                {
+                    maxDistance = restrictedDistance;
+                    if (minDistance > maxDistance) minDistance = maxDistance * 0.99f;
+                }
 
+                if (curve is AudioRolloffCurve.LogarithmicInfinite or AudioRolloffCurve.LogarithmicClamped)
+                    curve = AudioRolloffCurve.LogarithmicFadeOff;
+            }
+        }
 
-        AudioInlet? audioInlet = null;
-        if (!__instance.IgnoreAudioEffects.Value)
-            audioInlet = EffectsInletMethod.Invoke(__instance.Audio, []) as AudioInlet;
-        nativeOutput.Update(batch, __instance.Source.Target, ____audioShape, audioInlet);
-        if (!(____excludedListenersChanged && updateExcludedListeners))
-            return false;
-        UpdateExcludedListenersMethod?.Invoke(__instance, [batch]);
-        return false;
+        shape.Update(batch, minDistance, maxDistance, curve);
     }
 
     private static bool IsAlwaysHearingSelectedUsers(AudioOutput audioOutput)
