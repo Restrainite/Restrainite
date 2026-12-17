@@ -53,6 +53,10 @@ internal sealed class Configuration
         "When you are unable to reply to messages due to restrictions, automatically set online status to busy, if you are not invisible.",
         () => true);
 
+    private readonly ModConfigurationKey<bool> _checkForUpdates = new(
+        "Automatically check for Restrainite updates",
+        "Checks if an update is available on startup, and notifies via a pop-up if there is.",
+        () => true);
 
     private ModConfiguration? _config;
 
@@ -66,6 +70,8 @@ internal sealed class Configuration
     internal bool SendDynamicImpulses => _config?.GetValue(_sendDynamicImpulses) ?? true;
 
     internal bool SetBusyStatus => _config?.GetValue(_setBusyStatus) ?? true;
+    
+    internal bool CheckForUpdates => _config?.GetValue(_checkForUpdates) ?? true;
 
     internal PresetType? CurrentPreset
     {
@@ -114,6 +120,7 @@ internal sealed class Configuration
         builder.Key(_sendDynamicImpulses);
         builder.Key(_setBusyStatus);
         builder.Key(_hasSeenAllPresetWarning);
+        builder.Key(_checkForUpdates);
     }
 
     public void Init(ModConfiguration? config)
@@ -248,11 +255,13 @@ internal sealed class Configuration
         {
             Userspace.UserspaceWorld.DisplayNotice(
                 "Restrainite Warning",
-                "You have activated the 'All' preset in Restrainite. Using this preset is <u>discouraged" +
-                "</u>, unless you are familiar with all the ways you could end up in an " +
-                "undesirable, restricted state.\n\nPlease read the documentation on <i>restrainite.github.io</i>. " +
-                "Consider using <b>stored presets</b> and only allowing " +
-                "restriction types you are comfortable with.\n<i>This is the only time you will see this message.</i>",
+                """
+                You have activated the 'All' preset in Restrainite. Using this preset is <u>discouraged</u>, unless you are familiar with all the ways you could end up in an undesirable, restricted state.
+                
+                Please read the documentation on <i>restrainite.github.io</i>. Consider using <b>stored presets</b> and only allowing restriction types you are comfortable with.
+                
+                <size=75%><i>This is the only time you will see this message.</i></size>
+                """,
                 OfficialAssets.Graphics.Icons.General.ExclamationPoint);
             _config?.Set(_hasSeenAllPresetWarning, true);
         }

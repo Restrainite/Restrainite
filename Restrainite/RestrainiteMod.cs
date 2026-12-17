@@ -1,4 +1,6 @@
-﻿using HarmonyLib;
+﻿using System.Net;
+using FrooxEngine;
+using HarmonyLib;
 using ResoniteModLoader;
 using Restrainite.Patches;
 
@@ -8,6 +10,8 @@ public class RestrainiteMod : ResoniteMod
 {
     public const string LogReportUrl =
         "Please report this to Restrainite (https://github.com/Restrainite/Restrainite/issues):";
+
+    public const string LatestVersionUrl = "https://restrainite.github.io/latest_version.txt";
 
     internal static readonly Configuration Configuration = new();
 
@@ -41,6 +45,10 @@ public class RestrainiteMod : ResoniteMod
     public override void OnEngineInit()
     {
         Configuration.Init(GetConfiguration());
+
+        Engine.Current.RunPostInit(() => 
+            Engine.Current.WorldManager.WorldAdded += OnUserspaceCreated
+        );
 
         PatchResonite();
 
@@ -84,5 +92,59 @@ public class RestrainiteMod : ResoniteMod
         SetBusyStatus.Initialize();
         PreventEditMode.Initialize();
         PreventLeavingAnchors.Initialize();
+    }
+
+    /*
+     * WorldManager isn't created by OnEngineInit, and Userspace is created after OnEngineReady
+     * Userspace is always the first world created
+     */
+    private void OnUserspaceCreated(World userspaceWorld)
+    {
+        Engine.Current.WorldManager.WorldAdded -= OnUserspaceCreated;
+
+        if (Configuration.CheckForUpdates)
+        {
+            userspaceWorld.RunInUpdates(7, () => Task.Run(CheckForUpdatesAndNotify));
+        }
+        else
+        {
+            Warn("Skipping update check because it has been disabled");
+        }
+    }
+
+    private async Task CheckForUpdatesAndNotify()
+    {
+        Msg("Running update check");
+
+        try
+        {
+            using var response = await Engine.Current.Cloud.SafeHttpClient.GetAsync(LatestVersionUrl);
+
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                Error($"Update check request failed! (HTTP {(int)response.StatusCode})");
+                return;
+            }
+
+            var latestVersion = System.Version.Parse(await response.Content.ReadAsStringAsync());
+            if (latestVersion > AssemblyVersion)
+            {
+                Msg($"Newer version found: {latestVersion}");
+                Userspace.UserspaceWorld.DisplayNotice(
+                    "Restrainite Update Available",
+                    $"""
+                    You are running an outdated version of Restrainite: {Version}.
+                    
+                    <b>The latest release is version <u>{latestVersion}</u>.</b> Please update if you are experiencing issues before reporting bugs!
+                    
+                    <size=75%><i>This pop-up can be disabled in the mod's settings.<i></size>
+                    """,
+                    OfficialAssets.Graphics.Icons.General.BoxOut);
+            }
+        }
+        catch (Exception e)
+        {
+            Error($"Update check threw exception! ({e.Message})\n\t{e.StackTrace}");
+        }
     }
 }
