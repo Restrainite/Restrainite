@@ -127,9 +127,9 @@ public class RestrainiteMod : ResoniteMod
             }
 
             var latestVersion = System.Version.Parse(await response.Content.ReadAsStringAsync());
-            if (latestVersion > AssemblyVersion)
+            Msg($"Latest version is: {latestVersion}");
+            if (latestVersion > AssemblyVersion && Configuration.ShouldShowUpdateNotification(latestVersion))
             {
-                Msg($"Newer version found: {latestVersion}");
                 Userspace.UserspaceWorld.DisplayNotice(
                     "Restrainite Update Available",
                     $"""

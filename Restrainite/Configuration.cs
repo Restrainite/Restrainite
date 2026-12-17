@@ -58,6 +58,10 @@ internal sealed class Configuration
         "Checks if an update is available on startup, and notifies via a pop-up if there is.",
         () => true);
 
+    private readonly ModConfigurationKey<Version?> _latestUpdateVersion = new(
+        "Last update notification version",
+        string.Empty, () => null, true);
+
     private ModConfiguration? _config;
 
     public Configuration()
@@ -72,6 +76,13 @@ internal sealed class Configuration
     internal bool SetBusyStatus => _config?.GetValue(_setBusyStatus) ?? true;
     
     internal bool CheckForUpdates => _config?.GetValue(_checkForUpdates) ?? true;
+
+    internal bool ShouldShowUpdateNotification(Version version)
+    {
+        var result = _config?.GetValue(_latestUpdateVersion) != version;
+        _config?.Set<Version?>(_latestUpdateVersion, version);
+        return result;
+    }
 
     internal PresetType? CurrentPreset
     {
@@ -121,6 +132,7 @@ internal sealed class Configuration
         builder.Key(_setBusyStatus);
         builder.Key(_hasSeenAllPresetWarning);
         builder.Key(_checkForUpdates);
+        builder.Key(_latestUpdateVersion);
     }
 
     public void Init(ModConfiguration? config)
